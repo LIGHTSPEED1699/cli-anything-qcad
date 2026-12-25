@@ -20,6 +20,46 @@ from pathlib import Path
 from typing import Dict, Optional
 
 
+def find_qcad_window() -> Optional[str]:
+    """Find the main QCAD window id via WM_CLASS.
+
+    QCAD 27.1 note: ``xdotool search --name QCAD`` also matches Mutter's
+    frame windows (WM_CLASS "mutter-x11-frames", whose X11 *name* carries the
+    window title), so the old "last name match wins" heuristic was fragile.
+    Matching on WM_CLASS ("qcad-bin") excludes the frames; when several QCAD
+    windows are visible (main window plus transient dialogs such as "Open
+    Drawing") the largest one is the main window.
+    """
+    try:
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--class", "qcad"],
+            capture_output=True, text=True, timeout=5,
+        )
+        wids = result.stdout.split()
+    except Exception:
+        return None
+    if not wids:
+        return None
+    if len(wids) == 1:
+        return wids[0]
+    best, best_area = wids[0], -1
+    for wid in wids:
+        try:
+            geo = subprocess.run(
+                ["xdotool", "getwindowgeometry", "--shell", wid],
+                capture_output=True, text=True, timeout=5,
+            )
+            dims = dict(
+                line.split("=", 1) for line in geo.stdout.splitlines() if "=" in line
+            )
+            area = int(dims.get("WIDTH", 0)) * int(dims.get("HEIGHT", 0))
+        except Exception:
+            continue
+        if area > best_area:
+            best, best_area = wid, area
+    return best
+
+
 class QcadVlmVerifier:
     """Open DWG in QCAD with AT-SPI bridge, screenshot via cua-driver, ask VLM.
 
@@ -88,7 +128,9 @@ class QcadVlmVerifier:
     # ── lifecycle ────────────────────────────────────────────
 
     def kill_qcad(self) -> None:
-        subprocess.run(["pkill", "-9", "-f", "qcad-bin"], capture_output=True)
+        # -x matches the exact process name: "-f qcad-bin" also matches any
+        # caller whose own command line mentions qcad-bin and SIGKILLs it.
+        subprocess.run(["pkill", "-9", "-x", "qcad-bin"], capture_output=True)
         time.sleep(1)
         self._pid = None
         self._window_id = None
@@ -125,7 +167,15 @@ class QcadVlmVerifier:
         wid = self._find_window_with_retry(timeout=15)
         if not wid:
             return {"pid": proc.pid, "window_id": None,
-                    "error": "QCAD window not found via cua-driver"}
+                    "error": "QCAD window not found"}
+
+        # QCAD 27.1 (Qt6) ignores drawing-file command-line arguments in GUI
+        # mode — the window title stays "QCAD Professional" — so the file must
+        # be opened through the Open dialog after the window is up.
+        if filepath:
+            if not self._open_file_via_dialog(str(Path(filepath).resolve())):
+                return {"pid": proc.pid, "window_id": wid,
+                        "error": "QCAD 27.1 did not open the file via the Open dialog"}
 
         # Verify the AT-SPI tree is populated
         tree = self._cua_call("get_window_state", {"pid": self._pid, "window_id": wid,
@@ -145,9 +195,54 @@ class QcadVlmVerifier:
             "atspi_ok": element_count is not None and element_count > 10,
         }
 
+    def _open_file_via_dialog(self, filepath: str, timeout: int = 25) -> bool:
+        """Open a file in QCAD 27.1 through the Open dialog (Ctrl+O).
+
+        QCAD 27.1 ignores drawing-file command-line arguments in GUI mode, so
+        the dialog has to be driven by keyboard: Ctrl+O opens it, typing the
+        absolute path fills it in (the leading "/" opens the Qt path bar),
+        Return opens the file. Verified live against QCAD 27.1: the window
+        title changes to "<filename> - QCAD Professional" within ~1s of
+        Return, and the AutoZoomView fits the drawing at that moment.
+
+        Returns True once the window title shows the opened file.
+        """
+        wid_str = str(self._window_id) if self._window_id else ""
+        key_base = ["xdotool", "key"] + (["--window", wid_str] if wid_str else [])
+        try:
+            subprocess.run(key_base + ["ctrl+o"], capture_output=True, timeout=5)
+            time.sleep(1.5)
+            # XTEST typing (no --window): keys go to the focused dialog.
+            subprocess.run(["xdotool", "type", "--delay", "30", filepath],
+                           capture_output=True, timeout=15)
+            time.sleep(0.3)
+            subprocess.run(["xdotool", "key", "Return"], capture_output=True, timeout=5)
+        except Exception:
+            return False
+
+        stem = Path(filepath).stem
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                title = subprocess.run(
+                    ["xdotool", "getwindowname", wid_str] if wid_str
+                    else ["xdotool", "getactivewindowname"],
+                    capture_output=True, text=True, timeout=5,
+                ).stdout
+                if stem and stem in title:
+                    # Let AutoZoomView fit the freshly opened document.
+                    time.sleep(2)
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.5)
+        return False
+
     def _find_window_with_retry(self, timeout: int = 30) -> Optional[int]:
-        """Poll cua-driver list_windows until a QCAD window with the expected title appears.
-        
+        """Poll for the QCAD window: cua-driver list_windows first, falling back
+        to the WM_CLASS-based xdotool search (works without the cua-driver
+        daemon, which is often not running).
+
         Note: the 'qcad' launcher script forks 'qcad-bin' with a different PID,
         so we search ALL windows (not filtered by PID) and match by title only.
         """
@@ -165,6 +260,29 @@ class QcadVlmVerifier:
                     # Update self._pid to the actual qcad-bin pid
                     self._pid = w.get("pid", self._pid)
                     return wid
+            # Fallback: WM_CLASS search via xdotool (find_qcad_window picks the
+            # largest match, i.e. the main window rather than a dialog).
+            wid = find_qcad_window()
+            if wid:
+                try:
+                    title = subprocess.run(["xdotool", "getwindowname", wid],
+                                           capture_output=True, text=True, timeout=5).stdout
+                    if "qcad" in title.lower():
+                        self._window_id = wid
+                        geo = subprocess.run(
+                            ["xdotool", "getwindowgeometry", "--shell", wid],
+                            capture_output=True, text=True, timeout=5)
+                        dims = dict(line.split("=", 1)
+                                    for line in geo.stdout.splitlines() if "=" in line)
+                        self._window_dims = (int(dims.get("WIDTH", 0)) or None,
+                                             int(dims.get("HEIGHT", 0)) or None)
+                        pid_res = subprocess.run(["xprop", "-id", wid, "_NET_WM_PID"],
+                                                 capture_output=True, text=True, timeout=5)
+                        if "=" in pid_res.stdout:
+                            self._pid = int(pid_res.stdout.rsplit("=", 1)[1].strip())
+                        return wid
+                except Exception:
+                    pass
             time.sleep(0.5)
         return None
 
@@ -179,16 +297,10 @@ class QcadVlmVerifier:
         self._step += 1
         filename = self.screenshot_dir / f"step_{self._step:02d}_{label}.png"
 
-        # Method 1: xdotool search + ImageMagick import (works reliably on Qt6)
+        # Method 1: xdotool class search + ImageMagick import (works reliably on Qt6)
         try:
-            xid_result = subprocess.run(
-                ["xdotool", "search", "--onlyvisible", "--name", self.window_title],
-                capture_output=True, text=True, timeout=5,
-            )
-            if xid_result.returncode == 0 and xid_result.stdout.strip():
-                # Use the last matching window ID (QCAD has multiple X11 windows;
-                # the main one with the drawing is typically the last)
-                xid = xid_result.stdout.strip().split("\n")[-1]
+            xid = find_qcad_window()
+            if xid:
                 result = subprocess.run(
                     ["import", "-window", xid, str(filename)],
                     capture_output=True, text=True, timeout=15,
@@ -281,9 +393,11 @@ class QcadVlmVerifier:
 
         time.sleep(wait_seconds)
 
-        # Zoom to extents via Ctrl+E (works with xdotool keydown+keyup on Qt6)
-        if zoom_extents:
-            self._press_key("e", modifiers=["ctrl"], delay=1.5)
+        # zoom_extents is a no-op on QCAD 27.1 (kept for API compatibility):
+        # there is no zoom-to-extents shortcut anymore (Ctrl+E does nothing
+        # and the View > Zoom menu has no extents action), but the view
+        # auto-fits the drawing when a document opens (AutoZoomView), and
+        # launch() already waited for the document to load.
 
         # Screenshot via cua-driver (background, no focus steal)
         try:

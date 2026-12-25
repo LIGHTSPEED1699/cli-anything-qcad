@@ -298,7 +298,7 @@ def make_zoomed_crop(
     crop_size: float,
     output_path: str,
     drawing_extents: Tuple[float, float, float, float] = (0.0, 34.0, 0.0, 22.0),
-    ui_margins: Tuple[int, int, int, int] = (70, 100, 350, 150),
+    ui_margins: Tuple[int, int, int, int] = (152, 210, 345, 146),
     upscale: int = 4,
 ) -> str:
     """Crop a region from a full QCAD screenshot based on drawing coordinates.
@@ -308,7 +308,15 @@ def make_zoomed_crop(
         crop_center: (x, y) in drawing units.
         crop_size: Half-width of the crop region in drawing units.
         drawing_extents: (xmin, xmax, ymin, ymax) of the drawing.
-        ui_margins: (left, top, right, bottom) pixels of QCAD UI chrome.
+        ui_margins: (left, top, right, bottom) pixels of QCAD chrome around the
+            canvas. Default measured on QCAD 27.1 (Qt6 dark UI, 1522x1019
+            window, Layer List panel open, auto-fit view): a 34x22 drawing
+            maps to x[152, 1177], y[210, 873], i.e. window-minus-drawing
+            offsets (152, 210, 345, 146). The 3.x-era defaults (70, 100, 350,
+            150) mis-aim crops by ~100px under the 27.1 UI. Re-measure if the
+            window size, panel layout or theme changes: screenshot the
+            auto-fit view, locate the drawing extents in pixels, and set the
+            margins to the window-minus-drawing-rect offsets.
         upscale: Factor to upscale the crop for VLM readability.
 
     Returns:
@@ -768,7 +776,7 @@ def run_vlm_verify_loop(
         sys.path.insert(0, code_root)
 
     from cli_anything.qcad.pipelines.markup_pipeline import MarkupPipeline
-    from cli_anything.qcad.utils.visual_verifier import QcadVlmVerifier
+    from cli_anything.qcad.utils.visual_verifier import QcadVlmVerifier, find_qcad_window
 
     all_checks: List[CheckResult] = []
     all_fixes: List[str] = []
@@ -876,20 +884,14 @@ def run_vlm_verify_loop(
 
         full_screenshot = None
         if not info.get("error"):
-            verifier._press_key("e", modifiers=["ctrl"], delay=2)
+            # QCAD 27.1 auto-fits the view when the document opens (launch()
+            # opened it via the Open dialog and waited for the title), so no
+            # zoom step is needed — Ctrl+E zoom-to-extents no longer exists
+            # in 27.1 (verified: the keypress is a no-op).
 
             # Take full-res screenshot via xdotool + import (more reliable than cua-driver)
-            import subprocess as sp
-
-            # Search by "QCAD" (actual window title) — NOT "modified" (never in title)
-            srch = sp.run(
-                ["xdotool", "search", "--onlyvisible", "--name", "QCAD"],
-                capture_output=True, text=True, timeout=5,
-            )
-            if srch.stdout.strip():
-                # Use the last matching window ID (QCAD has multiple X11 windows;
-                # the main one with the drawing is typically the last)
-                wid = srch.stdout.strip().split("\n")[-1]
+            wid = find_qcad_window()
+            if wid:
                 full_ss = str(screenshot_dir / "full_res.png")
                 if take_full_screenshot(wid, full_ss):
                     full_screenshot = full_ss
