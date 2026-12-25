@@ -19,6 +19,34 @@ CLI-Anything harness for QCAD. Applies PDF markups to a DWG file through a categ
 - `cli-anything-qcad dxf2dwg <dxf> <dwg>`
 - `cli-anything-qcad parse <pdf> [--json]`
 - `cli-anything-qcad render <dwg/dxf> --out <png>`
+- `cli-anything-qcad mcp-status [--json]`
+- `cli-anything-qcad mcp-tools [--json]`
+- `cli-anything-qcad mcp-check [--checks a,b,c] [--json]`
+- `cli-anything-qcad mcp-call <tool> ['<args-json>'] [--json]`
+- `cli-anything-qcad mcp-gate <tool> ['<args-json>'] [--checks a,b,c] [--json]`
+
+## MCP verification layer (QCAD 27.x)
+
+QCAD 27.x ships an experimental MCP server that speaks JSON-RPC 2.0 over HTTP
+(`http://127.0.0.1:3907/mcp`, localhost only). The `mcp-*` commands are the
+interactive verification layer next to the headless batch backbone: drawing
+health checks, structured entity reads, and dry-run-default edits on the
+drawing that is open in a running QCAD GUI session.
+
+- Start the server per GUI session: Misc > MCP > Start, or press Ctrl+M, type
+  `mcpstart`, Enter (the 27.1 menu does not respond to synthetic clicks).
+- `mcp-check` runs the problem checks (unclosed polylines, duplicate entities,
+  geometry on layer 0, ...) on the active drawing.
+- `mcp-gate <tool>` wraps an edit tool with pre/post sweeps and exits 1 if a
+  tracked check got worse. Edit tools keep their dry-run default
+  (`modify_entities` previews unless `apply: true`).
+- Host/port: `--host`/`--port` flags or `QCAD_MCP_HOST`/`QCAD_MCP_PORT`.
+
+Caveats, all measured on 27.1: one QCAD window serves one port; QCAD cannot
+answer while a dialog is open; everything read is sent to the assistant in the
+conversation (keep queries narrow, mind privacy and size); and MCP does not
+verify the file written to disk — that stays the headless backbone's job
+(`apply` + `apply_audit`). Use MCP to check and debug, the backbone to produce.
 
 ## Pipeline
 
