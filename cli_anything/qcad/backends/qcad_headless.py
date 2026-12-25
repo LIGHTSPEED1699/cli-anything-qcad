@@ -32,7 +32,7 @@ def _qcad_dir(qcad_bin: Optional[str] = None) -> Path:
     env = os.environ.get("QCAD_DIR")
     if env:
         return Path(env).expanduser()
-    for cand in (Path.home() / "opt/qcad-3.32.7-pro-linux-qt6-x86_64",
+    for cand in (Path.home() / "opt/qcad-27.1.0-pro-linux-qt6-x86_64",
                  Path.home() / "opt/qcad"):
         if cand.exists():
             return cand

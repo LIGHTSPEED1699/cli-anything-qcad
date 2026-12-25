@@ -7,7 +7,7 @@ operations run in the background via cua-driver's AT-SPI path.
 Requires:
   - cua-driver installed (hermes computer-use install)
   - ImageMagick import (sudo apt install imagemagick)
-  - QCAD Pro (Qt6) at ~/opt/qcad/qcad
+  - QCAD Pro 27.1 (Qt6) at ~/opt/qcad-27.1.0-pro-linux-qt6-x86_64/qcad
 """
 import base64
 import json
@@ -57,6 +57,7 @@ class QcadVlmVerifier:
             return self.qcad_bin
         candidates = [
             shutil.which("qcad"),
+            str(Path.home() / "opt/qcad-27.1.0-pro-linux-qt6-x86_64/qcad"),
             str(Path.home() / "opt/qcad/qcad"),
         ]
         for c in candidates:

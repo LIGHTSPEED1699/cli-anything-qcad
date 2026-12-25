@@ -27,7 +27,7 @@ def _find_dwg2bmp(qcad_bin: Optional[str] = None) -> Optional[str]:
     found = shutil.which("dwg2bmp")
     if found:
         return found
-    for cand in (Path.home() / "opt/qcad-3.32.7-pro-linux-qt6-x86_64/dwg2bmp",
+    for cand in (Path.home() / "opt/qcad-27.1.0-pro-linux-qt6-x86_64/dwg2bmp",
                  Path.home() / "opt/qcad/dwg2bmp"):
         if cand.exists():
             return str(cand)

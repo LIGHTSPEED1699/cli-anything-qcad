@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 DRAWING = os.environ.get("DWG_TEST_FILE", "")
-QCAD = os.environ.get("QCAD_BIN", str(Path.home() / "opt/qcad-3.32.7-pro-linux-qt6-x86_64/qcad"))
+QCAD = os.environ.get("QCAD_BIN", str(Path.home() / "opt/qcad-27.1.0-pro-linux-qt6-x86_64/qcad"))
 
 
 def test_pure_helpers():
