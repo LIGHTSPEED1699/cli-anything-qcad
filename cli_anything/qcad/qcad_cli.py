@@ -207,12 +207,16 @@ def verify(ctx, dwg_path, question, model):
 
 @cli.command("mcp-status")
 @click.option("--host", default=None, help="MCP host (env: QCAD_MCP_HOST).")
-@click.option("--port", default=None, help="MCP port (env: QCAD_MCP_PORT).")
+@click.option("--port", type=int, default=None, help="MCP port (env: QCAD_MCP_PORT).")
 @click.pass_context
 def mcp_status(ctx, host, port):
     """Check whether the QCAD MCP server is up, and report the active drawing."""
     from cli_anything.qcad.backends.qcad_mcp import QcadMcpClient, McpError, drawing_info
-    client = QcadMcpClient(host=host, port=port)
+    try:
+        client = QcadMcpClient(host=host, port=port)
+    except ValueError as e:
+        _emit(ctx, {"running": False, "error": str(e)})
+        return
     try:
         server = client.initialize()
         out = {"running": True, "url": client.url, "server": server}
@@ -227,12 +231,16 @@ def mcp_status(ctx, host, port):
 
 @cli.command("mcp-tools")
 @click.option("--host", default=None, help="MCP host (env: QCAD_MCP_HOST).")
-@click.option("--port", default=None, help="MCP port (env: QCAD_MCP_PORT).")
+@click.option("--port", type=int, default=None, help="MCP port (env: QCAD_MCP_PORT).")
 @click.pass_context
 def mcp_tools(ctx, host, port):
     """List the tools the QCAD MCP server exposes."""
     from cli_anything.qcad.backends.qcad_mcp import QcadMcpClient, McpError
-    client = QcadMcpClient(host=host, port=port)
+    try:
+        client = QcadMcpClient(host=host, port=port)
+    except ValueError as e:
+        _emit(ctx, {"error": str(e)})
+        return
     try:
         tools = client.list_tools()
     except McpError as e:
@@ -252,15 +260,26 @@ def mcp_tools(ctx, host, port):
 @click.option("--layer-name-pattern", default=None,
               help="Regex every layer name must match (enables the layer_naming check).")
 @click.option("--host", default=None, help="MCP host (env: QCAD_MCP_HOST).")
-@click.option("--port", default=None, help="MCP port (env: QCAD_MCP_PORT).")
+@click.option("--port", type=int, default=None, help="MCP port (env: QCAD_MCP_PORT).")
 @click.pass_context
 def mcp_check(ctx, checks, layer_name_pattern, host, port):
     """Problem gate: drawing-health checks on the drawing open in QCAD."""
-    from cli_anything.qcad.backends.qcad_mcp import QcadMcpClient, McpError, run_check
-    client = QcadMcpClient(host=host, port=port)
+    from cli_anything.qcad.backends.qcad_mcp import (ALL_CHECKS, QcadMcpClient,
+                                                      McpError, run_check)
+    check_list = checks.split(",") if checks else None
+    if check_list:
+        unknown = [c for c in check_list if c not in ALL_CHECKS]
+        if unknown:
+            _emit(ctx, {"error": "unknown check(s): {}. Known checks: {}".format(
+                unknown, sorted(ALL_CHECKS))})
+            return
     try:
-        report = run_check(client,
-                           checks=checks.split(",") if checks else None,
+        client = QcadMcpClient(host=host, port=port)
+    except ValueError as e:
+        _emit(ctx, {"error": str(e)})
+        return
+    try:
+        report = run_check(client, checks=check_list,
                            layer_name_pattern=layer_name_pattern)
     except McpError as e:
         _emit(ctx, {"error": str(e)})
@@ -271,10 +290,11 @@ def mcp_check(ctx, checks, layer_name_pattern, host, port):
 @cli.command("mcp-call")
 @click.argument("tool")
 @click.argument("args_json", required=False, default="{}",
-              help="Tool arguments as a JSON object. Edit tools keep their dry-run "
-                   "default (e.g. modify_entities previews unless apply=true).")
+              help="Tool arguments as a JSON object. Some edit tools preview by "
+                   "default (modify_entities and delete_entities change nothing "
+                   "unless apply=true); add_entities always applies.")
 @click.option("--host", default=None, help="MCP host (env: QCAD_MCP_HOST).")
-@click.option("--port", default=None, help="MCP port (env: QCAD_MCP_PORT).")
+@click.option("--port", type=int, default=None, help="MCP port (env: QCAD_MCP_PORT).")
 @click.pass_context
 def mcp_call(ctx, tool, args_json, host, port):
     """Call an MCP tool directly: structured reads, measures, dry-run edits."""
@@ -287,7 +307,11 @@ def mcp_call(ctx, tool, args_json, host, port):
     if not isinstance(arguments, dict):
         _emit(ctx, {"error": "args must be a JSON object"})
         return
-    client = QcadMcpClient(host=host, port=port)
+    try:
+        client = QcadMcpClient(host=host, port=port)
+    except ValueError as e:
+        _emit(ctx, {"error": str(e)})
+        return
     try:
         result = client.call_tool(tool, arguments)
     except McpError as e:
@@ -304,27 +328,50 @@ def mcp_call(ctx, tool, args_json, host, port):
               help="Comma-separated tracked checks (default: unclosed_polylines,"
                    "duplicate_entities,entities_on_layer_0).")
 @click.option("--host", default=None, help="MCP host (env: QCAD_MCP_HOST).")
-@click.option("--port", default=None, help="MCP port (env: QCAD_MCP_PORT).")
+@click.option("--port", type=int, default=None, help="MCP port (env: QCAD_MCP_PORT).")
 @click.pass_context
 def mcp_gate(ctx, tool, args_json, checks, host, port):
-    """Run an edit tool between pre/post problem-check sweeps; exit 1 on regression."""
-    from cli_anything.qcad.backends.qcad_mcp import QcadMcpClient, McpError, run_gated_edit
+    """Run an edit tool between pre/post problem-check sweeps.
+
+    Exit codes: 0 = no regression; 1 = a tracked check got worse;
+    2 = the gate could not complete (bad args, unknown check name, server
+    error, or post-sweep failure - with the latter the edit itself may still
+    have been applied; see post_sweep_error in the output)."""
+    from cli_anything.qcad.backends.qcad_mcp import (ALL_CHECKS, QcadMcpClient,
+                                                      McpError, run_gated_edit)
     try:
         arguments = json.loads(args_json)
     except ValueError as e:
         _emit(ctx, {"error": "invalid args JSON: {}".format(e)})
+        ctx.exit(2)
         return
     if not isinstance(arguments, dict):
         _emit(ctx, {"error": "args must be a JSON object"})
+        ctx.exit(2)
         return
-    client = QcadMcpClient(host=host, port=port)
+    check_list = checks.split(",") if checks else None
+    if check_list:
+        unknown = [c for c in check_list if c not in ALL_CHECKS]
+        if unknown:
+            _emit(ctx, {"error": "unknown check(s): {}. Known checks: {}".format(
+                unknown, sorted(ALL_CHECKS))})
+            ctx.exit(2)
+            return
     try:
-        out = run_gated_edit(client, tool, arguments,
-                             checks=checks.split(",") if checks else None)
+        client = QcadMcpClient(host=host, port=port)
+    except ValueError as e:
+        _emit(ctx, {"error": str(e)})
+        ctx.exit(2)
+        return
+    try:
+        out = run_gated_edit(client, tool, arguments, checks=check_list)
     except McpError as e:
         _emit(ctx, {"tool": tool, "error": str(e)})
+        ctx.exit(2)
         return
     _emit(ctx, out)
+    if out["verdict"] is None:
+        ctx.exit(2)
     if not out["verdict"]["passed"]:
         ctx.exit(1)
 

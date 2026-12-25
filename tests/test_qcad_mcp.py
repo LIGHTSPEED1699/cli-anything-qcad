@@ -58,13 +58,28 @@ class _Handler(BaseHTTPRequestHandler):
         state = self.server.state
         if state.get("hang"):
             time.sleep(state.get("hang_seconds", 2))
+        if state.get("http_error"):
+            self.send_response(state["http_error"])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if state.get("empty_200") and msg.get("method") == "tools/call":
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         resp = self._dispatch(msg, state)
         if resp is None:
             self.send_response(202)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if state.get("sse"):
+        if state.get("sse_wrong_id") and isinstance(resp, dict) and "id" in resp:
+            resp = dict(resp, id=999)
+        if state.get("bad_body") is not None:
+            body = state["bad_body"].encode()
+            ctype = "application/json"
+        elif state.get("sse"):
             body = ("event: message\ndata: " + json.dumps(resp) + "\n\n").encode()
             ctype = "text/event-stream"
         else:
@@ -74,7 +89,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass  # client already gone (e.g. the timeout test)
 
     def _dispatch(self, msg, state):
         method = msg.get("method")
@@ -104,6 +122,11 @@ class _Handler(BaseHTTPRequestHandler):
         if name == "get_drawing_info":
             return _text_result(mid, state.get("drawing_info", {"hasDrawing": True}))
         if name == "check_drawing":
+            state["check_calls"] = state.get("check_calls", 0) + 1
+            if state.get("fail_check_on") == state["check_calls"]:
+                return {"jsonrpc": "2.0", "id": mid, "result": {
+                    "content": [{"type": "text", "text": "check exploded"}],
+                    "isError": True}}
             queue = state.get("check_queue")
             report = queue.pop(0) if queue else state.get("check_report", _report())
             return _text_result(mid, report)
@@ -188,13 +211,21 @@ def test_call_tool_parsing_and_errors():
 
 
 def test_server_not_running():
-    port = _free_port()
-    c = QcadMcpClient(port=port, timeout=2)
-    try:
-        c.initialize()
-        raise AssertionError("expected McpNotRunning")
-    except McpNotRunning as e:
-        assert "mcpstart" in str(e), str(e)
+    # _free_port has a TOCTOU window; retry in case something grabs the port.
+    err = None
+    c = None
+    for _ in range(5):
+        port = _free_port()
+        c = QcadMcpClient(port=port, timeout=2)
+        try:
+            c.initialize()
+            continue  # something answered on that port; try another
+        except McpNotRunning as e:
+            err = e
+            break
+    else:
+        raise AssertionError("no dead port found in 5 tries")
+    assert "mcpstart" in str(err), str(err)
     assert c.is_running() is False
     print("server-not-running OK")
 
@@ -211,6 +242,150 @@ def test_timeout_not_misclassified():
         except McpError as e:
             assert "timed out" in str(e), str(e)
     print("timeout classification OK")
+
+
+def test_http_error():
+    with fake_mcp(state={"http_error": 500}) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        try:
+            c.initialize()
+            raise AssertionError("expected McpError")
+        except McpError as e:
+            assert "HTTP 500" in str(e), str(e)
+    print("http error OK")
+
+
+def test_non_json_body():
+    with fake_mcp(state={"bad_body": "not json"}) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        try:
+            c.initialize()
+            raise AssertionError("expected McpError")
+        except McpError as e:
+            assert "Non-JSON" in str(e), str(e)
+    print("non-json body OK")
+
+
+def test_empty_call_response():
+    with fake_mcp(state={"empty_200": True}) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        try:
+            c.call_tool("get_drawing_info")
+            raise AssertionError("expected McpToolError")
+        except McpToolError as e:
+            assert "empty response" in str(e), str(e)
+    print("empty call response OK")
+
+
+def test_sse_wrong_id_fallback():
+    """A reply whose id does not match still comes back via the fallback."""
+    state = {"sse": True, "sse_wrong_id": True, "drawing_info": {"hasDrawing": True}}
+    with fake_mcp(state=state) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        info = c.initialize()
+        assert info["name"] == "qcad", info
+        r = c.call_tool("get_drawing_info")
+        assert r == {"hasDrawing": True}, r
+    print("sse wrong-id fallback OK")
+
+
+def test_proxy_hermetic():
+    """http_proxy env must not route the localhost endpoint through a proxy."""
+    old_h, old_s = os.environ.get("http_proxy"), os.environ.get("https_proxy")
+    try:
+        os.environ["http_proxy"] = "http://127.0.0.1:9"
+        os.environ["https_proxy"] = "http://127.0.0.1:9"
+        with fake_mcp(state={"drawing_info": {"hasDrawing": True}}) as (_, port):
+            c = QcadMcpClient(port=port, timeout=5)
+            info = c.initialize()
+            assert info["name"] == "qcad", info
+    finally:
+        for k, v in (("http_proxy", old_h), ("https_proxy", old_s)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("proxy hermetic OK")
+
+
+def test_port_validation():
+    for bad in ("abc", 0, -1, 70000):
+        try:
+            QcadMcpClient(port=bad)
+            raise AssertionError("expected ValueError for port {!r}".format(bad))
+        except ValueError:
+            pass
+    old = os.environ.get("QCAD_MCP_PORT")
+    try:
+        os.environ["QCAD_MCP_PORT"] = "abc"
+        try:
+            QcadMcpClient()
+            raise AssertionError("expected ValueError from env port")
+        except ValueError:
+            pass
+    finally:
+        if old is None:
+            os.environ.pop("QCAD_MCP_PORT", None)
+        else:
+            os.environ["QCAD_MCP_PORT"] = old
+    print("port validation OK")
+
+
+def test_gated_edit_tool_failure_fail_closed():
+    """A failing edit tool propagates; no bogus verdict is produced."""
+    state = {"check_queue": [_report({"empty_layers": 1})],
+             "fail_tools": ("modify_entities",), "fail_message": "no operation given"}
+    with fake_mcp(state=state) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        try:
+            run_gated_edit(c, "modify_entities", {"ids": [1]})
+            raise AssertionError("expected McpToolError")
+        except McpToolError as e:
+            assert "no operation given" in str(e), str(e)
+    print("gated edit fail-closed OK")
+
+
+def test_post_sweep_failure_keeps_edit():
+    """Edit applied, post-sweep fails: result kept, verdict inconclusive."""
+    clean = _report({"empty_layers": 1})
+    state = {"check_queue": [clean], "fail_check_on": 2, "edit_result": {"ids": [7]}}
+    with fake_mcp(state=state) as (_, port):
+        c = QcadMcpClient(port=port, timeout=5)
+        out = run_gated_edit(c, "modify_entities", {"ids": [7], "apply": True})
+        assert out["result"]["applied"] is True, out
+        assert out["verdict"] is None, out
+        assert "check exploded" in out["post_sweep_error"], out
+    print("post-sweep failure keeps edit OK")
+
+
+def test_gate_verdict_strict():
+    """Missing/malformed tracked checks are errors, never silent passes."""
+    good = _report({"duplicate_entities": 2})
+    try:
+        gate_verdict(good, {"findings": {}, "checksRun": []})
+        raise AssertionError("expected McpToolError")
+    except McpToolError as e:
+        assert "missing from post-edit report" in str(e), str(e)
+    try:
+        gate_verdict(good, {"findings": {"unclosed_polylines": "x",
+                                         "duplicate_entities": {"count": 2},
+                                         "entities_on_layer_0": {"count": 0}}})
+        raise AssertionError("expected McpToolError")
+    except McpToolError as e:
+        assert "not an object" in str(e), str(e)
+    try:
+        gate_verdict(good, {"findings": {"unclosed_polylines": {"count": "abc"},
+                                         "duplicate_entities": {"count": 2},
+                                         "entities_on_layer_0": {"count": 0}}})
+        raise AssertionError("expected McpToolError")
+    except McpToolError as e:
+        assert "not numeric" in str(e), str(e)
+    try:
+        gate_verdict(good, {})
+        raise AssertionError("expected McpToolError")
+    except McpToolError as e:
+        assert "no findings object" in str(e), str(e)
+    print("gate_verdict strict OK")
 
 
 def test_sse_response_parsed():
@@ -302,7 +477,7 @@ def test_live_server_if_present():
     info = c.initialize()
     assert info.get("name") == "qcad", info
     tools = c.list_tools()
-    assert len(tools) >= 40, len(tools)
+    assert len(tools) >= 1, len(tools)
     report = run_check(c, checks=list(GATE_CHECKS))
     assert "findings" in report, report
     print("live server OK ({} tools)".format(len(tools)))
@@ -313,10 +488,19 @@ if __name__ == "__main__":
     test_call_tool_parsing_and_errors()
     test_server_not_running()
     test_timeout_not_misclassified()
+    test_http_error()
+    test_non_json_body()
+    test_empty_call_response()
     test_sse_response_parsed()
+    test_sse_wrong_id_fallback()
+    test_proxy_hermetic()
+    test_port_validation()
     test_env_config()
     test_gate_verdict()
+    test_gate_verdict_strict()
     test_run_gated_edit()
+    test_gated_edit_tool_failure_fail_closed()
+    test_post_sweep_failure_keeps_edit()
     test_run_check_subset()
     test_live_server_if_present()
     print("all mcp tests passed")

@@ -19,11 +19,11 @@ CLI-Anything harness for QCAD. Applies PDF markups to a DWG file through a categ
 - `cli-anything-qcad dxf2dwg <dxf> <dwg>`
 - `cli-anything-qcad parse <pdf> [--json]`
 - `cli-anything-qcad render <dwg/dxf> --out <png>`
-- `cli-anything-qcad mcp-status [--json]`
-- `cli-anything-qcad mcp-tools [--json]`
-- `cli-anything-qcad mcp-check [--checks a,b,c] [--json]`
-- `cli-anything-qcad mcp-call <tool> ['<args-json>'] [--json]`
-- `cli-anything-qcad mcp-gate <tool> ['<args-json>'] [--checks a,b,c] [--json]`
+- `cli-anything-qcad --json mcp-status`
+- `cli-anything-qcad --json mcp-tools`
+- `cli-anything-qcad --json mcp-check [--checks a,b,c]`
+- `cli-anything-qcad --json mcp-call <tool> ['<args-json>']`
+- `cli-anything-qcad --json mcp-gate <tool> ['<args-json>'] [--checks a,b,c]`
 
 ## MCP verification layer (QCAD 27.x)
 
@@ -37,9 +37,11 @@ drawing that is open in a running QCAD GUI session.
   `mcpstart`, Enter (the 27.1 menu does not respond to synthetic clicks).
 - `mcp-check` runs the problem checks (unclosed polylines, duplicate entities,
   geometry on layer 0, ...) on the active drawing.
-- `mcp-gate <tool>` wraps an edit tool with pre/post sweeps and exits 1 if a
-  tracked check got worse. Edit tools keep their dry-run default
-  (`modify_entities` previews unless `apply: true`).
+- `mcp-gate <tool>` wraps an edit tool with pre/post sweeps. Exit codes: 0 no
+  regression, 1 a tracked check got worse, 2 the gate could not complete (the
+  edit may still have been applied; see `post_sweep_error`). Edit tool dry-run
+  behavior varies: `modify_entities` and `delete_entities` preview unless
+  `apply: true`; `add_entities` always applies.
 - Host/port: `--host`/`--port` flags or `QCAD_MCP_HOST`/`QCAD_MCP_PORT`.
 
 Caveats, all measured on 27.1: one QCAD window serves one port; QCAD cannot

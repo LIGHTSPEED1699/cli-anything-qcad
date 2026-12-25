@@ -25,6 +25,7 @@ drawing-health verdict around an edit.
 """
 import json
 import os
+import socket
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -32,6 +33,10 @@ from typing import Any, Dict, List, Optional
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 3907
 PROTOCOL_VERSION = "2025-06-18"
+
+# Hermetic opener: the endpoint is localhost, so never route it through
+# http_proxy/https_proxy environment variables if one happens to be set.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # The checks the gate tracks by default: the drawing-health trio from the
 # integration brief. check_drawing also offers zero_length_entities,
@@ -66,10 +71,13 @@ class QcadMcpClient:
     def __init__(self, host: Optional[str] = None, port: Optional[int] = None,
                  timeout: float = 60.0):
         self.host = host or os.environ.get("QCAD_MCP_HOST") or DEFAULT_HOST
+        raw_port = port if port is not None else os.environ.get("QCAD_MCP_PORT")
         try:
-            self.port = int(port or os.environ.get("QCAD_MCP_PORT") or DEFAULT_PORT)
+            self.port = int(raw_port) if raw_port not in (None, "") else DEFAULT_PORT
         except (TypeError, ValueError):
-            self.port = DEFAULT_PORT
+            raise ValueError("invalid MCP port: {!r}".format(raw_port))
+        if not 1 <= self.port <= 65535:
+            raise ValueError("MCP port out of range 1-65535: {}".format(self.port))
         self.timeout = timeout
         self._server_info: Optional[Dict[str, Any]] = None
 
@@ -86,7 +94,7 @@ class QcadMcpClient:
             "Accept": "application/json, text/event-stream",
         })
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _OPENER.open(req, timeout=self.timeout) as resp:
                 body = resp.read().decode()
                 ctype = (resp.headers.get("Content-Type") or "").lower()
         except urllib.error.HTTPError as e:
@@ -97,10 +105,12 @@ class QcadMcpClient:
                 pass
             raise McpError("HTTP {} from {}: {}".format(e.code, self.url, detail))
         except urllib.error.URLError as e:
-            if isinstance(e.reason, TimeoutError):
+            # socket.timeout is only an alias of TimeoutError on 3.10+; catch
+            # both so a hung server is never reported as "not running".
+            if isinstance(e.reason, (TimeoutError, socket.timeout)):
                 raise McpError("MCP request to {} timed out".format(self.url))
             raise McpNotRunning(_START_HINT.format(url=self.url))
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):
             raise McpError("MCP request to {} timed out".format(self.url))
         except OSError:
             raise McpNotRunning(_START_HINT.format(url=self.url))
@@ -116,23 +126,38 @@ class QcadMcpClient:
 
     @staticmethod
     def _parse_sse(body: str, want_id: Any) -> Optional[Dict[str, Any]]:
-        """Pull the JSON-RPC reply out of an SSE body (data: lines)."""
+        """Pull the JSON-RPC reply out of an SSE body. Per spec, consecutive
+        data: lines of one event are joined with newlines before parsing."""
         fallback = None
-        for line in body.splitlines():
-            line = line.strip()
-            if not line.startswith("data:"):
-                continue
-            chunk = line[len("data:"):].strip()
-            if not chunk:
-                continue
+        chunks: List[str] = []
+
+        def parse_chunk(lines: List[str]) -> Optional[Dict[str, Any]]:
+            if not lines:
+                return None
             try:
-                msg = json.loads(chunk)
+                msg = json.loads("\n".join(lines))
             except ValueError:
-                continue
+                return None
             if isinstance(msg, dict) and ("result" in msg or "error" in msg):
-                if want_id is None or msg.get("id") == want_id:
-                    return msg
-                fallback = fallback or msg
+                return msg
+            return None
+
+        for line in body.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("data:"):
+                chunks.append(stripped[len("data:"):].strip())
+            elif not stripped:
+                msg = parse_chunk(chunks)
+                chunks = []
+                if msg is not None:
+                    if want_id is None or msg.get("id") == want_id:
+                        return msg
+                    fallback = fallback or msg
+        msg = parse_chunk(chunks)
+        if msg is not None:
+            if want_id is None or msg.get("id") == want_id:
+                return msg
+            fallback = fallback or msg
         return fallback
 
     @staticmethod
@@ -178,7 +203,9 @@ class QcadMcpClient:
     def list_tools(self) -> List[Dict[str, Any]]:
         self.initialize()
         result = self._unwrap(self._post(
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) or {}
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        if result is None:
+            raise McpToolError("empty response from server for tools/list")
         return result.get("tools", [])
 
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
@@ -189,7 +216,9 @@ class QcadMcpClient:
         if arguments:
             params["arguments"] = arguments
         result = self._unwrap(self._post(
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params})) or {}
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params}))
+        if result is None:
+            raise McpToolError("{}: empty response from server".format(name))
         if result.get("isError"):
             raise McpToolError("{}: {}".format(name, _content_text(result)))
         text = _content_text(result)
@@ -253,12 +282,36 @@ def gate_verdict(before: Dict[str, Any], after: Dict[str, Any],
                  tracked: tuple = GATE_CHECKS) -> Dict[str, Any]:
     """Compare two check_drawing results; a tracked check whose count grew is
     a regression. empty_layers and friends are reported, never tracked by
-    default (an empty layer 0 is normal)."""
-    def counts(report: Dict[str, Any]) -> Dict[str, int]:
-        findings = report.get("findings", {})
-        return {c: int(findings.get(c, {}).get("count", 0) or 0) for c in tracked}
+    default (an empty layer 0 is normal).
 
-    b, a = counts(before), counts(after)
+    A tracked check missing from either report is an error, never a silent
+    pass: QCAD ignores unknown check names and returns empty findings, so a
+    typo'd --checks would otherwise rubber-stamp the gate."""
+    def counts(report: Dict[str, Any], label: str) -> Dict[str, int]:
+        findings = report.get("findings")
+        if not isinstance(findings, dict):
+            raise McpToolError("{} check_drawing report has no findings object"
+                               .format(label))
+        out: Dict[str, int] = {}
+        for c in tracked:
+            entry = findings.get(c)
+            if entry is None:
+                raise McpToolError(
+                    "tracked check {!r} missing from {} report (checksRun: {}). "
+                    "QCAD silently ignores unknown check names."
+                    .format(c, label, report.get("checksRun")))
+            if not isinstance(entry, dict):
+                raise McpToolError("findings[{!r}] in {} report is not an object: {!r}"
+                                   .format(c, label, entry))
+            try:
+                out[c] = int(entry.get("count") or 0)
+            except (TypeError, ValueError):
+                raise McpToolError("findings[{!r}].count is not numeric: {!r}"
+                                   .format(c, entry.get("count")))
+        return out
+
+    b = counts(before, "pre-edit")
+    a = counts(after, "post-edit")
     regressions = [{"check": c, "before": b[c], "after": a[c]}
                    for c in tracked if a[c] > b[c]]
     return {
@@ -277,11 +330,18 @@ def run_gated_edit(client: QcadMcpClient, tool: str,
                    checks: Optional[List[str]] = None) -> Dict[str, Any]:
     """Pre-edit sweep, the edit, post-edit sweep, verdict.
 
-    The edit tool keeps its own dry-run default (e.g. modify_entities previews
-    unless apply=true); this wrapper only watches the health checks around it.
-    """
+    Edit tools keep their own dry-run behavior where they have one
+    (modify_entities and delete_entities preview unless apply=true;
+    add_entities always applies); this wrapper only watches the health checks
+    around it. A failing pre-sweep propagates (nothing was applied). If the
+    edit applied but the post-sweep or verdict fails, the edit result is kept
+    and the verdict is reported inconclusive (None) rather than lost."""
     tracked = tuple(checks) if checks else GATE_CHECKS
     before = run_check(client, checks=tracked)
     result = client.call_tool(tool, arguments)
-    after = run_check(client, checks=tracked)
-    return {"result": result, "verdict": gate_verdict(before, after, tracked)}
+    try:
+        after = run_check(client, checks=tracked)
+        verdict = gate_verdict(before, after, tracked)
+    except McpError as e:
+        return {"result": result, "verdict": None, "post_sweep_error": str(e)}
+    return {"result": result, "verdict": verdict}
