@@ -776,7 +776,8 @@ def run_vlm_verify_loop(
         decider: Route bounded yes/no checks to the cheap structured-output
                  decider first; None = follow VERIFY_DECIDER env (default on).
                  Unbounded questions and decider escalations keep the full
-                 VLM path.
+                 VLM path.  The decider's endpoint is env-driven
+                 (DECIDER_URL / OLLAMA_URL), not this argument's ollama_url.
         decider_model: Decider model override (env: DECIDER_MODEL).
 
     Returns:
@@ -849,6 +850,7 @@ def run_vlm_verify_loop(
                 check=check,
                 passed=_dxf_verify(check, final_dxf),
                 dxf_verified=True,
+                route="dxf-fallback",
                 vlm_answer="(DXF fallback)",
             )
             status = "PASS" if dxf_result.passed else "FAIL"
@@ -995,6 +997,7 @@ def run_vlm_verify_loop(
                     dxf_ok = _dxf_verify(check, final_dxf)
                     vlm_results.append(CheckResult(
                         check=check, passed=dxf_ok, dxf_verified=True,
+                        route="dxf-fallback",
                         error=f"VLM error: {e}",
                     ))
                     if not dxf_ok:

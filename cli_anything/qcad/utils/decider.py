@@ -184,7 +184,7 @@ class StructuredDecider:
         num_predict: int = 1024,
         max_retries: int = 1,
     ):
-        self.ollama_url = ollama_url or _ollama_url()
+        self.ollama_url = (ollama_url or _ollama_url()).rstrip("/")
         self.model = model or _model_name()
         self.timeout = timeout
         self.num_predict = num_predict
