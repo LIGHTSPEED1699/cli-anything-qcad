@@ -220,7 +220,11 @@ class QcadVlmVerifier:
         except Exception:
             return False
 
-        stem = Path(filepath).stem
+        # Match the full filename including extension: a bare stem can be a
+        # substring of the pre-open title ("CAD" is contained in "QCAD
+        # Professional"), which would pass the poll instantly without the
+        # file ever opening and report success on an empty canvas.
+        filename = Path(filepath).name
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
@@ -229,7 +233,7 @@ class QcadVlmVerifier:
                     else ["xdotool", "getactivewindowname"],
                     capture_output=True, text=True, timeout=5,
                 ).stdout
-                if stem and stem in title:
+                if filename and filename in title:
                     # Let AutoZoomView fit the freshly opened document.
                     time.sleep(2)
                     return True
