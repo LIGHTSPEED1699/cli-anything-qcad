@@ -5,6 +5,7 @@ flowchart LR
 
     subgraph backends[Backends]
         dwg_converter[dwg_converter]
+        dxf_structural[dxf_structural]
     end
 
     subgraph core[Core]
@@ -25,6 +26,7 @@ flowchart LR
 
     subgraph utils[Utils]
         cloud_overlay[cloud_overlay]
+        decider[decider]
         drawing_profile[drawing_profile]
         dxf_entity_index[dxf_entity_index]
         layer_fix[layer_fix]
@@ -54,9 +56,11 @@ flowchart LR
     markup_pipeline --> clone_terminal_wires
     markup_pipeline --> cloud_clone
     markup_pipeline --> cloud_overlay
+    markup_pipeline --> decider
     markup_pipeline --> delete_clouded_entities
     markup_pipeline --> drawing_profile
     markup_pipeline --> dwg_converter
+    markup_pipeline --> dxf_structural
     markup_pipeline --> extra_ops
     markup_pipeline --> geometry_ops
     markup_pipeline --> planner
@@ -80,6 +84,7 @@ flowchart LR
     text_value --> drawing_profile
     text_value --> dxf_entity_index
     visual_verify --> dwg_converter
+    vlm_verify_loop --> decider
     vlm_verify_loop --> drawing_profile
     vlm_verify_loop --> markup_pipeline
     vlm_verify_loop --> visual_verifier
@@ -92,6 +97,7 @@ flowchart LR
     classDef other fill:#f5f5f5,stroke:#616161
 
     class dwg_converter backends
+    class dxf_structural backends
     class categories core
     class planner core
     class session core
@@ -103,6 +109,7 @@ flowchart LR
     class text_based_clone engines
     class text_value engines
     class cloud_overlay utils
+    class decider utils
     class drawing_profile utils
     class dxf_entity_index utils
     class layer_fix utils

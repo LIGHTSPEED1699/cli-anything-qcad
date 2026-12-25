@@ -1,0 +1,62 @@
+{
+  "clean": {
+    "passed": true,
+    "codes": [],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "zero_height": {
+    "passed": false,
+    "codes": [
+      "zero_height_text"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "empty_text": {
+    "passed": false,
+    "codes": [
+      "empty_text"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "dup_handles": {
+    "passed": false,
+    "codes": [
+      "duplicate_handle"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "bad_coords": {
+    "passed": false,
+    "codes": [
+      "bad_coordinates"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "missing_block": {
+    "passed": false,
+    "codes": [
+      "missing_block"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "undefined_layer": {
+    "passed": false,
+    "codes": [
+      "undefined_layer"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "corrupt": {
+    "passed": false,
+    "codes": [],
+    "recovered": false,
+    "has_read_error": true
+  }
+}
