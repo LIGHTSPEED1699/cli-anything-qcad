@@ -137,7 +137,9 @@ class QcadVlmVerifier:
         self._window_dims = None
 
     def launch(self, filepath: str = None, wait_seconds: int = 10) -> Dict:
-        """Launch QCAD with AT-SPI bridge activated and find its window via cua-driver.
+        """Launch QCAD with AT-SPI bridge activated, open ``filepath`` through
+        the Open dialog, and find its window (cua-driver, falling back to the
+        WM_CLASS-based xdotool search).
 
         Returns dict with pid, window_id, width, height, elements (number of
         AT-SPI nodes found), or error.
@@ -145,9 +147,11 @@ class QcadVlmVerifier:
         self.kill_qcad()
         qcad = self._find_qcad()
 
+        # No file argument: QCAD 27.1 ignores drawing-file arguments in GUI
+        # mode (the file only lands in RecentFiles), and the file is opened
+        # via the Open dialog below. Passing it anyway would open the
+        # document twice if a future QCAD ever honored file arguments.
         cmd = [qcad]
-        if filepath:
-            cmd.append(str(filepath))
 
         # KEY: activate Qt6's AT-SPI bridge (compiled into bundled Qt 6.11.0)
         env = os.environ.copy()
