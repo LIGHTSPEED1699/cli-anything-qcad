@@ -48,11 +48,11 @@ def test_pdf_parser_import():
 
 
 def test_engine_imports():
-    from cli_anything.qcad.engines.cloud_deletion import CloudDeletionEngine
-    from cli_anything.qcad.engines.terminal_clone import TerminalCloneEngine
+    from cli_anything.qcad.engines.delete_clouded_entities import DeleteCloudedEntitiesEngine
+    from cli_anything.qcad.engines.clone_terminal_wires import CloneTerminalWiresEngine
     from cli_anything.qcad.utils.visual_verifier import QcadVlmVerifier
-    assert CloudDeletionEngine
-    assert TerminalCloneEngine
+    assert DeleteCloudedEntitiesEngine
+    assert CloneTerminalWiresEngine
     assert QcadVlmVerifier
     print("engine imports OK")
 

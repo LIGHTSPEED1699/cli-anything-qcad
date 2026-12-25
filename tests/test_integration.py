@@ -30,17 +30,19 @@ def test_dwg_converter_init():
 
 
 def test_visual_verify_compare():
-    from cli_anything.qcad.utils.visual_verify import VisualVerifier, VerificationResult
+    from cli_anything.qcad.utils.visual_verify import QcadRenderer
     from PIL import Image
     with tempfile.TemporaryDirectory() as tmpdir:
         a = str(Path(tmpdir) / "a.png")
         b = str(Path(tmpdir) / "b.png")
+        out = str(Path(tmpdir) / "diff.png")
         Image.new("RGB", (100, 100), color="white").save(a)
         Image.new("RGB", (100, 100), color="black").save(b)
-        v = VisualVerifier()
-        r = v.compare(a, b, [])
-        assert isinstance(r, VerificationResult)
-        assert r.status == "PASSED"
+        changed = QcadRenderer._pixel_compare(a, b, out)
+        assert changed["status"] == "CHANGED"
+        assert changed["pixel_change_pct"] > 0.1
+        same = QcadRenderer._pixel_compare(a, a, out)
+        assert same["status"] == "UNCHANGED"
     print("visual verify compare OK")
 
 
