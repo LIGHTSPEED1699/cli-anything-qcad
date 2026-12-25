@@ -117,6 +117,20 @@ def build_structural_fixtures():
     b.dxf.handle = a.dxf.handle
     doc.saveas(out / "dup_handles.dxf")
 
+    # dup_in_anon_block: duplicate handle inside an anonymous (*) block —
+    # the duplicate-handle contract covers anonymous blocks too.
+    doc = ezdxf.new("R2010")
+    anon = doc.blocks.new("*Test_Anon")
+    a = anon.add_line((0, 0), (1, 1))
+    b = anon.add_line((2, 2), (3, 3))
+    b.dxf.handle = a.dxf.handle
+    doc.saveas(out / "dup_in_anon_block.dxf")
+
+    # point_nan: POINT at non-finite coordinates
+    doc = ezdxf.new("R2010")
+    doc.modelspace().add_point((float("nan"), float("nan"), 0))
+    doc.saveas(out / "point_nan.dxf")
+
     # bad_coords: LWPOLYLINE with a NaN vertex
     doc = ezdxf.new("R2010")
     doc.modelspace().add_lwpolyline([(0, 0), (float("nan"), 1)])
@@ -140,7 +154,8 @@ def build_structural_fixtures():
     from cli_anything.qcad.backends.dxf_structural import structural_audit
     expected = {}
     for name in ("clean", "zero_height", "empty_text", "dup_handles",
-                 "bad_coords", "missing_block", "undefined_layer", "corrupt"):
+                 "dup_in_anon_block", "point_nan", "bad_coords",
+                 "missing_block", "undefined_layer", "corrupt"):
         r = structural_audit(str(out / f"{name}.dxf"))
         expected[name] = {
             "passed": r["passed"],

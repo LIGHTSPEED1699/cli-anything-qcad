@@ -29,6 +29,22 @@
     "recovered": false,
     "has_read_error": false
   },
+  "dup_in_anon_block": {
+    "passed": false,
+    "codes": [
+      "duplicate_handle"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
+  "point_nan": {
+    "passed": false,
+    "codes": [
+      "bad_coordinates"
+    ],
+    "recovered": false,
+    "has_read_error": false
+  },
   "bad_coords": {
     "passed": false,
     "codes": [

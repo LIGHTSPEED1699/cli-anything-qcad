@@ -253,6 +253,8 @@ class MarkupPipeline:
                 detail.append("file required recovery")
             if structural.get("audit_errors"):
                 detail.append(f"{len(structural['audit_errors'])} audit error(s)")
+            if structural.get("validate") is False:
+                detail.append("validate() failed")
             if codes:
                 detail.append(f"invariant defects: {', '.join(codes)}")
             msg = "structural audit failed"

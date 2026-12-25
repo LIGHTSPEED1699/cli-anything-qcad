@@ -95,6 +95,15 @@ def _entity_bad_coords(ent) -> bool:
         if t in ("TEXT", "INSERT"):
             p = ent.dxf.insert
             return not _is_finite(p.x, p.y)
+        if t == "POINT":
+            p = ent.dxf.position
+            return not _is_finite(p.x, p.y, p.z)
+        if t == "SPLINE":
+            for attr in ("control_points", "fit_points"):
+                for v in (getattr(ent.dxf, attr, None) or []):
+                    if not _is_finite(v.x, v.y, v.z):
+                        return True
+            return False
     except Exception:
         # An entity whose coords cannot even be read is itself a defect.
         return True
@@ -114,6 +123,11 @@ def structural_audit(dxf_path: str) -> Dict[str, Any]:
       validate        doc.validate() result (False gates)
       invariants      list of {"code", "entity", "detail"} defects (gating)
       entity_counts   modelspace entity type counts (informational)
+
+    Limitation: a TEXT entity missing the height attribute entirely reads
+    back with ezdxf's synthesized default height (2.5), so only explicit
+    zero/invalid heights are caught; hand-written files omitting group 40
+    slip through.
     """
     result: Dict[str, Any] = {
         "passed": True,
@@ -159,22 +173,30 @@ def structural_audit(dxf_path: str) -> Dict[str, Any]:
     defects: List[Dict[str, Any]] = []
     counts: Counter = Counter()
     seen_handles: Dict[str, str] = {}
-    layer_names = {l.dxf.name for l in doc.layers}
-    layer_names.add("0")  # layer 0 always exists in a usable drawing
+    layer_names: set = {"0"}  # layer 0 always exists in a usable drawing
+
+    def _scan_handles(entity_iter, scope: str):
+        """Duplicate-handle check.  Runs over anonymous blocks too: the
+        module contract gates duplicate handles wherever they appear."""
+        for ent in entity_iter:
+            handle = str(getattr(ent.dxf, "handle", "") or "")
+            if not handle:
+                continue
+            if handle in seen_handles:
+                defects.append({
+                    "code": CODE_DUP_HANDLE, "entity": scope,
+                    "detail": f"handle {handle} used by {seen_handles[handle]} "
+                              f"and {scope} {ent.dxftype()}",
+                })
+            else:
+                seen_handles[handle] = f"{scope} {ent.dxftype()}"
 
     def _scan(entity_iter, scope: str):
+        entity_iter = list(entity_iter)
+        _scan_handles(entity_iter, scope)
         for ent in entity_iter:
             counts[ent.dxftype()] += 1
             handle = str(getattr(ent.dxf, "handle", "") or "")
-            if handle:
-                if handle in seen_handles:
-                    defects.append({
-                        "code": CODE_DUP_HANDLE, "entity": scope,
-                        "detail": f"handle {handle} used by {seen_handles[handle]} "
-                                  f"and {scope} {ent.dxftype()}",
-                    })
-                else:
-                    seen_handles[handle] = f"{scope} {ent.dxftype()}"
 
             t = ent.dxftype()
             if t == "TEXT":
@@ -229,11 +251,20 @@ def structural_audit(dxf_path: str) -> Dict[str, Any]:
                 })
 
     try:
+        layer_names.clear()
+        layer_names.update(l.dxf.name for l in doc.layers)
+        layer_names.add("0")
         _scan(doc.modelspace(), "modelspace")
         for block in doc.blocks:
-            # modelspace was scanned above; anonymous blocks (*Attribute_Def
-            # and friends) hold no user geometry worth gating on.
+            if block.name in ("*Model_Space", "*Paper_Space"):
+                # Layout blocks: modelspace was fully scanned above;
+                # paper space is not part of the T1 editing path.
+                continue
             if block.name.startswith("*"):
+                # Anonymous blocks (*Attribute_Def and friends) hold no
+                # user geometry worth gating on, but the duplicate-handle
+                # contract covers them too.
+                _scan_handles(block, f"block {block.name}")
                 continue
             _scan(block, f"block {block.name}")
     except Exception as e:
@@ -256,9 +287,14 @@ def structural_audit(dxf_path: str) -> Dict[str, Any]:
     except Exception as e:
         result["audit_errors"] = [{"code": -1, "message": f"audit crashed: {e}"}]
 
-    # Validator pass.
+    # Validator pass.  validate() internally re-runs the audit on the
+    # (now repaired) document, so its verdict describes the post-repair
+    # view and the audit cost is paid twice — accepted deliberately: the
+    # spec asks for a distinct validator pass, and every gating defect is
+    # already caught pre-audit above, so no false pass is possible.
+    # print_report=False keeps --json stdout parseable.
     try:
-        result["validate"] = bool(doc.validate())
+        result["validate"] = bool(doc.validate(print_report=False))
     except Exception as e:
         result["validate"] = None
         result["invariants"].append(

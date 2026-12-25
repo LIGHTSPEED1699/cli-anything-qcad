@@ -103,6 +103,7 @@ def time_decider(model: str, question: str, crop: str):
             "latency_ms": round((time.monotonic() - t0) * 1000, 1),
             "passed": v.passed,
             "route": v.route,
+            "evidence": v.evidence,
             "error": v.error,
         })
     return samples
@@ -129,17 +130,17 @@ def main():
         results = []
         for check, crop in crops:
             entry = {"task_id": check.task_id, "crop": crop,
-                     "decider_model": None, "decider_samples": [],
-                     "vlm_samples": []}
+                     "decider_by_model": {}, "vlm_samples": []}
             dq = decider_question_for_check(check)
             print(f"\n=== {check.task_id} ({check.task_type}) ===")
             for model in DECIDER_MODELS:
                 print(f"  decider [{model}]...", flush=True)
-                entry["decider_model"] = model
-                entry["decider_samples"] = time_decider(model, dq, crop)
-                lats = [s["latency_ms"] for s in entry["decider_samples"]]
+                samples = time_decider(model, dq, crop)
+                entry["decider_by_model"][model] = samples
+                lats = [s["latency_ms"] for s in samples]
+                verdicts = [s["passed"] for s in samples]
                 print(f"    latencies ms: {lats} "
-                      f"(median {statistics.median(lats):.0f})")
+                      f"(median {statistics.median(lats):.0f}) verdicts: {verdicts}")
             print("  full VLM (query_vlm, production path)...", flush=True)
             entry["vlm_samples"] = time_vlm(check.question, crop)
             lats = [s["latency_ms"] for s in entry["vlm_samples"]]
@@ -153,11 +154,12 @@ def main():
 
         # Summary table
         print("\n=== summary (median ms) ===")
-        print(f"{'task':6s} {'decider':>10s} {'full VLM':>10s}  speedup")
+        print(f"{'task':10s} {'decider(best)':>14s} {'full VLM':>10s}")
         for r in results:
-            d = statistics.median([s["latency_ms"] for s in r["decider_samples"]])
+            best = min(statistics.median([s["latency_ms"] for s in ss])
+                       for ss in r["decider_by_model"].values())
             v = statistics.median([s["latency_ms"] for s in r["vlm_samples"]])
-            print(f"{r['task_id']:6s} {d:10.0f} {v:10.0f}  {v/d:6.1f}x")
+            print(f"{r['task_id']:10s} {best:14.0f} {v:10.0f}")
 
 
 if __name__ == "__main__":
