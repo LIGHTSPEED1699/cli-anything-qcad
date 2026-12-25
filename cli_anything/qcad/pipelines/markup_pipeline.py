@@ -209,7 +209,9 @@ class MarkupPipeline:
             structural = run_structural_audit(final_dxf)
             structural["dwg_mcp"] = mcp_leg_status()
         else:
-            structural = {"passed": True, "skipped": "STRUCTURAL_AUDIT=0"}
+            structural = {"passed": True,
+                          "skipped": "structural audit disabled "
+                                     "(flag or STRUCTURAL_AUDIT=0)"}
 
         # Export to DWG
         if output_dwg:
