@@ -77,6 +77,10 @@ class CheckResult:
     crop_path: str = ""
     dxf_verified: bool = False
     error: str = ""
+    # Which verification lane decided this check: "vlm", "decider",
+    # "dxf-fallback" or "" (not verified yet).
+    route: str = ""
+    latency_ms: float = 0.0
 
 
 @dataclass
@@ -747,6 +751,8 @@ def run_vlm_verify_loop(
     skip_vlm: bool = False,
     code_root: str = "",
     feedback: str = "",
+    decider: Optional[bool] = None,
+    decider_model: Optional[str] = None,
 ) -> LoopResult:
     """Run the full pipeline + VLM verification loop.
 
@@ -767,6 +773,11 @@ def run_vlm_verify_loop(
         code_root: Root directory of the cli_anything package (for applying fixes).
         feedback: User feedback comment from redo, injected as task constraints
                   and used to generate targeted VLM verification checks.
+        decider: Route bounded yes/no checks to the cheap structured-output
+                 decider first; None = follow VERIFY_DECIDER env (default on).
+                 Unbounded questions and decider escalations keep the full
+                 VLM path.
+        decider_model: Decider model override (env: DECIDER_MODEL).
 
     Returns:
         LoopResult with pass/fail status, check results, and fixes applied.
@@ -777,6 +788,13 @@ def run_vlm_verify_loop(
 
     from cli_anything.qcad.pipelines.markup_pipeline import MarkupPipeline
     from cli_anything.qcad.utils.visual_verifier import QcadVlmVerifier, find_qcad_window
+    from cli_anything.qcad.utils.decider import (
+        StructuredDecider, decider_enabled, decider_question_for_check,
+        is_bounded_check,
+    )
+
+    decider_on = decider if decider is not None else decider_enabled()
+    decider_obj = StructuredDecider(model=decider_model) if decider_on else None
 
     all_checks: List[CheckResult] = []
     all_fixes: List[str] = []
@@ -922,7 +940,35 @@ def run_vlm_verify_loop(
                         crop_path,
                         drawing_extents=profile.extents,
                     )
-                    check_result = CheckResult(check=check, passed=None, crop_path=crop_path)
+
+                    # Bounded checks go to the cheap structured-output
+                    # decider first; only a definite yes/no verdict counts.
+                    # Everything else (unbounded check, unknown verdict,
+                    # malformed JSON, HTTP failure) keeps the full VLM path.
+                    if decider_obj is not None and is_bounded_check(check):
+                        verdict = decider_obj.decide(
+                            decider_question_for_check(check), crop_path)
+                        if verdict.passed is not None:
+                            evaluated = CheckResult(
+                                check=check, passed=verdict.passed,
+                                vlm_answer=f"(decider) {verdict.evidence}",
+                                crop_path=crop_path, route="decider",
+                                latency_ms=verdict.latency_ms,
+                                error=verdict.error,
+                            )
+                            vlm_results.append(evaluated)
+                            status = "PASS" if evaluated.passed else "FAIL"
+                            print(f"  [{status}] {check.task_id} (decider, "
+                                  f"{verdict.latency_ms:.0f}ms): "
+                                  f"{evaluated.error or verdict.evidence}", flush=True)
+                            if not evaluated.passed:
+                                vlm_failed.append(evaluated)
+                            continue
+                        print(f"  decider escalated {check.task_id}: "
+                              f"{verdict.error} — full VLM", flush=True)
+
+                    check_result = CheckResult(check=check, passed=None,
+                                               crop_path=crop_path)
 
                     print(f"\n  VLM Q: {check.task_id} ({check.task_type})...", flush=True)
                     answer = query_vlm(
@@ -934,6 +980,7 @@ def run_vlm_verify_loop(
                     check_result.vlm_answer = answer
                     evaluated = evaluate_check(check, answer, dxf_path=final_dxf)
                     evaluated.crop_path = crop_path
+                    evaluated.route = "vlm"
                     vlm_results.append(evaluated)
 
                     status = "PASS" if evaluated.passed else "FAIL"

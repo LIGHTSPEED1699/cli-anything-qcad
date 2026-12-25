@@ -1,0 +1,10 @@
+{
+  "deleted_handles": [
+    "2F",
+    "33",
+    "34",
+    "3D"
+  ],
+  "engine": "delete_clouded_entities",
+  "regions": 1
+}

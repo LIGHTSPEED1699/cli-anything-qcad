@@ -79,6 +79,18 @@ cli-anything-qcad verify output.dwg --question "Are the cloned terminal labels c
 cli-anything-qcad apply drawing.dwg markup.pdf -o drawing_modified.dwg --per-task-vlm
 ```
 
+### Verification-loop hardening (December 2025)
+
+Three structural additions beside the two visual modes above:
+
+**1. Structured-output decider** (`cli_anything/qcad/utils/decider.py`) — per-task yes/no checks with structured criteria (`expect_present` / `expect_absent` / `expect_value`, or a forced YES/NO pipeline prompt) are routed to a cheap text-only Ollama model that must answer with a JSON verdict (`yes` / `no` / `unknown` + evidence). Anything else — unbounded questions, `unknown` verdicts, malformed JSON, HTTP errors, unreadable crops — escalates to the full VLM path untouched. Config: `VERIFY_DECIDER=0` disables, `DECIDER_MODEL` / `DECIDER_URL` override, or `--decider/--no-decider --decider-model` on `apply` / `batch`. No new paid dependency: the decider runs on the same local Ollama as everything else (the default, `deepseek-v4.1-flash:cloud`, is a cloud model routed through your existing Ollama account; a local text-only model works too, e.g. `gemma3:1b-it-qat`).
+
+**2. ezdxf structural audit leg** (`cli_anything/qcad/backends/dxf_structural.py`) — a third leg beside pixel diff and apply_audit, on the DXF the engines wrote: strict ezdxf read (with `recover` fallback), `doc.audit()`, `doc.validate()`, plus repo invariants the other legs cannot see: zero-height text, empty text, duplicate entity handles, non-finite coordinates / invalid radii, entities on undefined layers, INSERTs referencing missing blocks. Any invariant defect, audit error, validate failure or recovery-needed fails the run (reported under `structural` in `pipeline_report.json`); benign audit fixes are reported but do not gate. Calibrated against real QCAD 27.1 files (2026-12-25). `STRUCTURAL_AUDIT=0` or `--no-structural-audit` disables. The DWG-side counterpart is the QCAD MCP problem-check (`mcp_leg_status` reports availability; the MCP layer cannot open arbitrary files headlessly, so the pipeline never gates on it). T3 (DWG-native) runs have no DXF stage, so the leg does not apply there.
+
+**3. Golden-file regression tests** (`tests/test_golden_verification.py` + `tests/golden/`) — plain pytest, no QCAD, no network: fixed drawing pairs compared semantically (entity signatures, so ezdxf version bumps do not break them) cover engine output, check building, DXF-level verdicts (the same delete check FAILS on the input pair, PASSES on the expected pair), decider routing, and the structural leg's per-fixture findings. Rebuild fixtures after an intended behaviour change with `python tests/golden/build_fixtures.py` and commit the `tests/golden/` diff with the change.
+
+Benchmark the decider against the full VLM on identical crops/questions: `python tests/benchmark_decider.py` (raw latencies per lane, printed and dumped to `/tmp/benchmark_decider_results.json`).
+
 ## Recent Changes (July 2026)
 
 ### Agent-Assisted Retry + Parameter Overrides (`a193857`)

@@ -60,8 +60,17 @@ def cli(ctx, json_output, qcad, oda, overrides):
 @click.option("--dry-run", is_flag=True, help="Plan only, do not execute edits.")
 @click.option("--tier", default="T1",
               help="Execution tier. T3 edits the DWG natively, without the DXF round-trip.")
+@click.option("--decider/--no-decider", "decider", default=None,
+              help="Route per-task yes/no checks to the cheap structured-output "
+                   "decider (default: on, env VERIFY_DECIDER=0 disables).")
+@click.option("--decider-model", default=None,
+              help="Decider model (env: DECIDER_MODEL, default deepseek-v4.1-flash:cloud).")
+@click.option("--structural-audit/--no-structural-audit", "structural_audit", default=None,
+              help="Run the ezdxf structural audit leg on the output DXF "
+                   "(default: on, env STRUCTURAL_AUDIT=0 disables).")
 @click.pass_context
-def apply(ctx, dwg_path, pdf_path, output, artifacts, skip_vlm, per_task_vlm, dry_run, tier):
+def apply(ctx, dwg_path, pdf_path, output, artifacts, skip_vlm, per_task_vlm, dry_run, tier,
+          decider, decider_model, structural_audit):
     """Apply PDF markups to a DWG file and verify the result."""
     converter = DwgConverter(qcad_bin=ctx.obj.get("qcad"), oda_converter=ctx.obj.get("oda"))
     overrides = None
@@ -89,6 +98,9 @@ def apply(ctx, dwg_path, pdf_path, output, artifacts, skip_vlm, per_task_vlm, dr
         verifier=verifier,
         qcad_bin=ctx.obj.get("qcad"),
         per_task_verify=per_task_vlm,
+        decider=decider,
+        decider_model=decider_model,
+        structural_audit=structural_audit,
     )
     job = pipeline.run(dwg_path, pdf_path, output_dwg=output, overrides=overrides,
                        artifacts_dir=artifacts, skip_vlm=skip_vlm, tier=tier)
@@ -102,8 +114,17 @@ def apply(ctx, dwg_path, pdf_path, output, artifacts, skip_vlm, per_task_vlm, dr
 @click.option("--pdf-suffix", default=".pdf", help="Suffix to map DWG → PDF markup file.")
 @click.option("--skip-vlm", is_flag=True, help="Skip VLM verification calls.")
 @click.option("--per-task-vlm", is_flag=True, help="Run VLM verification after each task.")
+@click.option("--decider/--no-decider", "decider", default=None,
+              help="Route per-task yes/no checks to the cheap structured-output "
+                   "decider (default: on, env VERIFY_DECIDER=0 disables).")
+@click.option("--decider-model", default=None,
+              help="Decider model (env: DECIDER_MODEL, default deepseek-v4.1-flash:cloud).")
+@click.option("--structural-audit/--no-structural-audit", "structural_audit", default=None,
+              help="Run the ezdxf structural audit leg on the output DXF "
+                   "(default: on, env STRUCTURAL_AUDIT=0 disables).")
 @click.pass_context
-def batch(ctx, directory, output_dir, pattern, pdf_suffix, skip_vlm, per_task_vlm):
+def batch(ctx, directory, output_dir, pattern, pdf_suffix, skip_vlm, per_task_vlm,
+          decider, decider_model, structural_audit):
     """Run the apply pipeline on every DWG file in a directory."""
     base = Path(directory)
     out_base = Path(output_dir)
@@ -119,6 +140,9 @@ def batch(ctx, directory, output_dir, pattern, pdf_suffix, skip_vlm, per_task_vl
         verifier=verifier,
         qcad_bin=ctx.obj.get("qcad"),
         per_task_verify=per_task_vlm,
+        decider=decider,
+        decider_model=decider_model,
+        structural_audit=structural_audit,
     )
 
     results = []

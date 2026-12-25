@@ -10,6 +10,7 @@ This replaces the old pair-specific dispatch with a reusable architecture:
   7. Export final DXF back to DWG.
 """
 import json
+import os
 import shutil
 import traceback
 from pathlib import Path
@@ -26,6 +27,10 @@ from cli_anything.qcad.engines.extra_ops import ResizeBoundingBoxEngine, MarkSpa
 from cli_anything.qcad.engines.geometry_ops import AddDimensionEngine, AddLeaderEngine, MoveEntityEngine
 from cli_anything.qcad.utils.visual_verify import QcadRenderer
 from cli_anything.qcad.utils.cloud_overlay import generate_cloud_overlay
+from cli_anything.qcad.utils.decider import StructuredDecider, decider_enabled
+from cli_anything.qcad.backends.dxf_structural import (
+    mcp_leg_status, structural_audit as run_structural_audit,
+)
 
 
 class MarkupPipeline:
@@ -53,6 +58,9 @@ class MarkupPipeline:
         qcad_bin: Optional[str] = None,
         per_task_verify: bool = False,
         max_verify_retries: int = 1,
+        decider: Optional[bool] = None,
+        decider_model: Optional[str] = None,
+        structural_audit: Optional[bool] = None,
     ):
         self.pdf_parser = pdf_parser
         self.converter = converter or DwgConverter(qcad_bin=qcad_bin)
@@ -60,6 +68,17 @@ class MarkupPipeline:
         self.qcad_bin = Path(qcad_bin) if qcad_bin else None
         self.per_task_verify = per_task_verify
         self.max_verify_retries = max_verify_retries
+        # Per-task YES/NO checks route to the cheap structured-output
+        # decider when enabled (VERIFY_DECIDER env, default on); the full
+        # VLM verifier stays the fallback for every escalation.
+        self._decider_on = decider if decider is not None else decider_enabled()
+        self._decider = (StructuredDecider(model=decider_model)
+                         if self._decider_on else None)
+        # Structural third leg (ezdxf recover/audit/validate + invariants)
+        # on the DXF the engines wrote; STRUCTURAL_AUDIT=0 disables it.
+        self._structural_on = (structural_audit
+                               if structural_audit is not None
+                               else os.environ.get("STRUCTURAL_AUDIT", "1") != "0")
         self.max_engine_retries = 1
         self.planner = MarkupPlanner()
 
@@ -170,16 +189,27 @@ class MarkupPipeline:
                 verify_png = str(work / f"verify_{task.task_id}.png")
                 renderer.compare(current_dxf, next_dxf, verify_png, converter=self.converter)
                 vq = self._task_verification_prompt(task)
-                ok, vlm = self._verify_with_retry(next_dxf, vq)
+                ok, vlm = self._verify_task(next_dxf, vq, renderer)
                 report["verify"] = {"pass": ok, "answer": vlm, "png": verify_png}
                 if not ok:
                     report["success"] = False
-                    report["error"] = report.get("error") or f"per-task VLM verification failed for {task.task_id}"
+                    report["error"] = report.get("error") or f"per-task verification failed for {task.task_id}"
 
             current_dxf = next_dxf
 
         final_dxf = str(work / "final.dxf")
         shutil.copy2(current_dxf, final_dxf)
+
+        # Structural third leg: ezdxf recover/audit/validate plus the
+        # repo's invariants (zero-height text, empty text, duplicate
+        # handles, ...) on the DXF the engines wrote, before it is
+        # exported to DWG.  Next to pixel diff and apply_audit, not a
+        # replacement: it catches defects the other two legs cannot see.
+        if self._structural_on:
+            structural = run_structural_audit(final_dxf)
+            structural["dwg_mcp"] = mcp_leg_status()
+        else:
+            structural = {"passed": True, "skipped": "STRUCTURAL_AUDIT=0"}
 
         # Export to DWG
         if output_dwg:
@@ -187,7 +217,8 @@ class MarkupPipeline:
         else:
             out_dwg = output_dir / f"{Path(dwg_path).stem}_modified.dwg"
         if not self.converter.dxf_to_dwg(final_dxf, str(out_dwg)):
-            return {"success": False, "error": "DXF→DWG export failed"}
+            return {"success": False, "error": "DXF→DWG export failed",
+                    "structural": structural}
 
         # Compare original vs modified
         comparison_png = str(output_dir / "comparison.png")
@@ -201,8 +232,10 @@ class MarkupPipeline:
             except Exception:
                 vlm_report = {"error": traceback.format_exc()}
 
+        tasks_ok = all(r.get("success", False) for r in task_reports)
+        structural_ok = structural.get("passed", True)
         report_data = {
-            "success": all(r.get("success", False) for r in task_reports),
+            "success": tasks_ok and structural_ok,
             "input_dwg": str(dwg_path),
             "input_pdf": str(pdf_path),
             "output_dwg": str(out_dwg),
@@ -211,7 +244,21 @@ class MarkupPipeline:
             "comparison": comparison,
             "cloud_detection_overlay": overlay_png,
             "vlm_report": vlm_report,
+            "structural": structural,
         }
+        if not structural_ok:
+            codes = sorted({d.get("code", "?") for d in structural.get("invariants", [])})
+            detail = []
+            if structural.get("recovered"):
+                detail.append("file required recovery")
+            if structural.get("audit_errors"):
+                detail.append(f"{len(structural['audit_errors'])} audit error(s)")
+            if codes:
+                detail.append(f"invariant defects: {', '.join(codes)}")
+            msg = "structural audit failed"
+            if detail:
+                msg += ": " + "; ".join(detail)
+            report_data["error"] = msg
         (output_dir / "pipeline_report.json").write_text(
             json.dumps(report_data, indent=2, default=str)
         )
@@ -329,6 +376,27 @@ class MarkupPipeline:
         elif task_type == "move_entity":
             p["tol"] = p.get("tol", 5.0) + 3.0 * attempt
         return p
+
+    def _verify_task(self, dwg_path: str, question: str, renderer) -> tuple:
+        """Per-task YES/NO verification: decider first, full VLM fallback.
+
+        The per-task prompt forces a YES/NO answer, so it is bounded and
+        routes to the cheap structured-output decider.  Only a definite
+        verdict (yes/no with evidence) decides; an unknown verdict,
+        malformed JSON or a failed decider call falls through to the full
+        VLM verifier untouched.  Decider problems never break the run.
+        """
+        if self._decider_on and self._decider is not None and renderer is not None:
+            png = str(Path(dwg_path).with_suffix("")) + "_decider_render.png"
+            try:
+                if renderer.render(dwg_path, png):
+                    verdict = self._decider.decide(question, png)
+                    if verdict.passed is not None:
+                        return verdict.passed, (f"(decider:{verdict.model}) "
+                                                f"{verdict.evidence}")
+            except Exception:
+                pass  # fall through to the full VLM path
+        return self._verify_with_retry(dwg_path, question)
 
     def _verify_with_retry(self, dwg_path: str, question: str) -> tuple:
         for attempt in range(self.max_verify_retries):

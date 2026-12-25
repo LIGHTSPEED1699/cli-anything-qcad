@@ -1,0 +1,58 @@
+[
+  {
+    "task_id": "t001",
+    "task_type": "delete_clouded_entities",
+    "question": "This is a zoomed crop of an engineering drawing. List every text label you can read, exactly as printed. Pay attention to connector specifications, cable types, and any leader lines or arrows.",
+    "crop_center": [
+      16.5,
+      3.0
+    ],
+    "crop_size": 6.0,
+    "expect_present": [],
+    "expect_absent": [
+      "STARTECK"
+    ],
+    "expect_value": null
+  },
+  {
+    "task_id": "t002",
+    "task_type": "change_text_value",
+    "question": "This is a zoomed crop of the title block area of an engineering drawing. What revision letter or value is shown in the REV field? List all text you can read in this area.",
+    "crop_center": [
+      33.5,
+      0.5
+    ],
+    "crop_size": 4.0,
+    "expect_present": [],
+    "expect_absent": [],
+    "expect_value": "REV B"
+  },
+  {
+    "task_id": "t003",
+    "task_type": "add_text_label",
+    "question": "This is a zoomed crop of the revision history table in the title block of an engineering drawing. List all revision entries you can see, including revision letters, dates, and descriptions. How many revision rows are filled in?",
+    "crop_center": [
+      14.5,
+      1.25
+    ],
+    "crop_size": 5.0,
+    "expect_present": [
+      "C, 2026-12-25"
+    ],
+    "expect_absent": [],
+    "expect_value": null
+  },
+  {
+    "task_id": "t004",
+    "task_type": "move_entity",
+    "question": "This is a zoomed crop of an engineering drawing. Describe what you see, including any text, lines, symbols.",
+    "crop_center": [
+      17.0,
+      11.0
+    ],
+    "crop_size": 6.0,
+    "expect_present": [],
+    "expect_absent": [],
+    "expect_value": null
+  }
+]

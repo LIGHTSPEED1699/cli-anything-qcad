@@ -1,0 +1,22 @@
+[
+  {
+    "task_id": "t001",
+    "bounded": true,
+    "question": "This is a zoomed crop of an engineering drawing. List every text label you can read, exactly as printed. Pay attention to connector specifications, cable types, and any leader lines or arrows.\nExpected to be absent: STARTECK.\nAnswer yes if the crop matches every expectation, no if it clearly does not, unknown if you cannot tell."
+  },
+  {
+    "task_id": "t002",
+    "bounded": true,
+    "question": "This is a zoomed crop of the title block area of an engineering drawing. What revision letter or value is shown in the REV field? List all text you can read in this area.\nExpected value: 'REV B'.\nAnswer yes if the crop matches every expectation, no if it clearly does not, unknown if you cannot tell."
+  },
+  {
+    "task_id": "t003",
+    "bounded": true,
+    "question": "This is a zoomed crop of the revision history table in the title block of an engineering drawing. List all revision entries you can see, including revision letters, dates, and descriptions. How many revision rows are filled in?\nExpected to be present: C, 2026-12-25.\nAnswer yes if the crop matches every expectation, no if it clearly does not, unknown if you cannot tell."
+  },
+  {
+    "task_id": "t004",
+    "bounded": false,
+    "question": "This is a zoomed crop of an engineering drawing. Describe what you see, including any text, lines, symbols.\nAnswer yes if the crop matches every expectation, no if it clearly does not, unknown if you cannot tell."
+  }
+]

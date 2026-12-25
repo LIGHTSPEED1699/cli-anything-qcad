@@ -1,0 +1,95 @@
+[
+  {
+    "task_id": "t001",
+    "task_type": "delete_clouded_entities",
+    "text": "delete the STARTECK labels in this cloud",
+    "parameters": {},
+    "dxf_region": {
+      "type": "polygon",
+      "verts": [
+        [
+          12.5,
+          1.5
+        ],
+        [
+          20.5,
+          1.5
+        ],
+        [
+          20.5,
+          4.5
+        ],
+        [
+          12.5,
+          4.5
+        ]
+      ],
+      "bbox": [
+        12.5,
+        20.5,
+        1.5,
+        4.5
+      ]
+    }
+  },
+  {
+    "task_id": "t002",
+    "task_type": "change_text_value",
+    "text": "change REV A to REV B",
+    "parameters": {
+      "target_text": "REV A",
+      "new_value": "REV B"
+    },
+    "dxf_region": {
+      "type": "bbox",
+      "coords": [
+        4.0,
+        7.0,
+        4.0,
+        6.0
+      ]
+    }
+  },
+  {
+    "task_id": "t003",
+    "task_type": "add_text_label",
+    "text": "add revision row entry C",
+    "parameters": {
+      "new_value": "C, 2026-12-25"
+    },
+    "dxf_region": {
+      "type": "polygon",
+      "verts": [
+        [
+          13.0,
+          0.5
+        ],
+        [
+          16.0,
+          0.5
+        ],
+        [
+          16.0,
+          2.0
+        ],
+        [
+          13.0,
+          2.0
+        ]
+      ],
+      "bbox": [
+        13.0,
+        16.0,
+        0.5,
+        2.0
+      ]
+    }
+  },
+  {
+    "task_id": "t004",
+    "task_type": "move_entity",
+    "text": "move the valve to the right",
+    "parameters": {},
+    "dxf_region": null
+  }
+]
