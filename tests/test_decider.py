@@ -172,7 +172,7 @@ def test_decide_escalation_paths(tmp_path):
         ("status", 500),
     ]) as fake:
         dec = StructuredDecider(ollama_url=fake.url, model="test-model",
-                                max_retries=1)
+                                max_attempts=1)
         v = dec.decide("q", crop)
         assert v.passed is None and v.route == "escalate" and "not definite" in v.error
         v = dec.decide("q", crop)

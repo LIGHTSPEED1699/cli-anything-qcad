@@ -182,13 +182,14 @@ class StructuredDecider:
         model: Optional[str] = None,
         timeout: int = DEFAULT_TIMEOUT,
         num_predict: int = 1024,
-        max_retries: int = 1,
+        max_attempts: int = 1,
     ):
         self.ollama_url = (ollama_url or _ollama_url()).rstrip("/")
         self.model = model or _model_name()
         self.timeout = timeout
         self.num_predict = num_predict
-        self.max_retries = max_retries
+        # Total attempts, not retries: 1 means a single try, no retry.
+        self.max_attempts = max_attempts
 
     def decide(self, question: str, image_path: str) -> DeciderVerdict:
         """Return a DeciderVerdict; passed=None means escalate."""
@@ -213,7 +214,7 @@ class StructuredDecider:
 
         last_err = ""
         t0 = time.monotonic()
-        for attempt in range(self.max_retries):
+        for attempt in range(self.max_attempts):
             try:
                 req = urllib.request.Request(
                     f"{self.ollama_url}/api/chat",
